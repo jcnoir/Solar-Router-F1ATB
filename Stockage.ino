@@ -39,52 +39,40 @@ void init_puissance() {
   PVA_T_moy = 0.0;
   PVA_M_moy = 0.0;
 }
-void filtre_puissance() {  //Filtre RC
+void filtre_puissance() {  //Filtre RC sur le canal courant uniquement
+  // Coefs RC : 0.3/0.7 en multi-sinus (LissageLong), passe-plat 1/0 sinon.
+  float A = LissageLong ? 0.3 : 1;
+  float B = LissageLong ? 0.7 : 0;
 
-  float A = 0.3;  //Coef pour un lissage en multi-sinus et train de sinus sur les mesures de puissance courte
-  float B = 0.7;
-  if (!LissageLong) {
-    A = 1;
-    B = 0;
-  }
+  // Sources multi-mesures (UxIx2 / Shelly Em bi-voies) : elles remplissent
+  // _M et _T dans la même Lecture_ ; on doit donc filtrer les deux canaux.
+  // Sinon (cas usuel et cas Source_T) : on ne filtre que le canal courant
+  // pour éviter qu'un appel sur le canal T n'écrase les valeurs du canal M.
+  bool biVoieSimultanee = (canal_lecture_courant == 'M') &&
+                          (Source == "UxIx2" || Source == "ShellyEm" || Source == "ShellyPro");
 
-  Puissance_T_moy = A * (PuissanceS_T_inst - PuissanceI_T_inst) + B * Puissance_T_moy;
-  if (Puissance_T_moy < 0) {
-    PuissanceI_T = -int(Puissance_T_moy);  //Puissance Watt affichée en entier  Triac
-    PuissanceS_T = 0;
-  } else {
-    PuissanceS_T = int(Puissance_T_moy);
-    PuissanceI_T = 0;
-  }
+  // Canal courant (toujours)
+  float pm = A * ((*canal->PuissanceS_inst) - (*canal->PuissanceI_inst)) + B * (*canal->Puissance_moy);
+  *canal->Puissance_moy = pm;
+  if (pm < 0) { *canal->PuissanceI = -int(pm); *canal->PuissanceS = 0; }
+  else        { *canal->PuissanceS = int(pm);  *canal->PuissanceI = 0; }
 
+  float pva = A * ((*canal->PVAS_inst) - (*canal->PVAI_inst)) + B * (*canal->PVA_moy);
+  *canal->PVA_moy = pva;
+  if (pva < 0) { *canal->PVAI = -int(pva); *canal->PVAS = 0; }
+  else         { *canal->PVAS = int(pva);  *canal->PVAI = 0; }
 
+  // Canal T en plus, si la source M a déjà alimenté _T dans le même appel
+  if (biVoieSimultanee) {
+    float pt = A * (PuissanceS_T_inst - PuissanceI_T_inst) + B * Puissance_T_moy;
+    Puissance_T_moy = pt;
+    if (pt < 0) { PuissanceI_T = -int(pt); PuissanceS_T = 0; }
+    else        { PuissanceS_T = int(pt);  PuissanceI_T = 0; }
 
-  Puissance_M_moy = A * (PuissanceS_M_inst - PuissanceI_M_inst) + B * Puissance_M_moy;
-  if (Puissance_M_moy < 0) {
-    PuissanceI_M = -int(Puissance_M_moy);  //Puissance Watt affichée en entier Maison
-    PuissanceS_M = 0;
-  } else {
-    PuissanceS_M = int(Puissance_M_moy);
-    PuissanceI_M = 0;
-  }
-
-
-  PVA_T_moy = A * (PVAS_T_inst - PVAI_T_inst) + B * PVA_T_moy;  //Puissance VA affichée en entiers
-  if (PVA_T_moy < 0) {
-    PVAI_T = -int(PVA_T_moy);
-    PVAS_T = 0;
-  } else {
-    PVAS_T = int(PVA_T_moy);
-    PVAI_T = 0;
-  }
-
-  PVA_M_moy = A * (PVAS_M_inst - PVAI_M_inst) + B * PVA_M_moy;
-  if (PVA_M_moy < 0) {
-    PVAI_M = -int(PVA_M_moy);
-    PVAS_M = 0;
-  } else {
-    PVAS_M = int(PVA_M_moy);
-    PVAI_M = 0;
+    float pvt = A * (PVAS_T_inst - PVAI_T_inst) + B * PVA_T_moy;
+    PVA_T_moy = pvt;
+    if (pvt < 0) { PVAI_T = -int(pvt); PVAS_T = 0; }
+    else         { PVAS_T = int(pvt);  PVAI_T = 0; }
   }
 }
 
@@ -308,6 +296,19 @@ void DeserializeConfiguration(String json) {
   pUxI = conf["pUxI"];
   pTemp = conf["pTemp"];
   Source = conf["Source"].as<String>();
+  // Migration vers le modèle Source / Source_T :
+  // - Si Source_T présent dans le JSON, on l'utilise tel quel
+  // - Sinon, on déduit selon la source historique :
+  //   - sources multi-mesures (UxIx2 / ShellyEm / ShellyProEm) → Source_T = Source
+  //     (préserve l'ancien comportement : la voie 2 alimente _T)
+  //   - toute autre source → Source_T = "NotDef" (pas de mesure Triac)
+  if (!conf["Source_T"].isNull()) {
+    Source_T = conf["Source_T"].as<String>();
+  } else if (Source == "UxIx2" || Source == "ShellyEm" || Source == "ShellyPro") {
+    Source_T = Source;
+  } else {
+    Source_T = "NotDef";
+  }
   RMSextIP = conf["RMSextIP"];
   RMSextIPauto = conf["RMSextIPauto"].isNull() ? RMSextIPauto : conf["RMSextIPauto"];
   EnphaseUser = conf["EnphaseUser"].as<String>();
@@ -322,6 +323,7 @@ void DeserializeConfiguration(String json) {
   MQTTPrefixEtat = conf["MQTTPrefixEtat"].as<String>();
   MQTTdeviceName = conf["MQTTdeviceName"].as<String>();
   TopicP = conf["TopicP"].as<String>();
+  TopicP_T = conf["TopicP_T"] | TopicP_T;  // Topic MQTT pour la source T (Pmqtt en Source_T)
   subMQTT = conf["subMQTT"];
   nomRouteur = conf["nomRouteur"].as<String>();
   nomSondeFixe = conf["nomSondeFixe"].as<String>();
@@ -439,6 +441,7 @@ String SerializeConfiguration() {
   conf["pUxI"] = pUxI;
   conf["pTemp"] = pTemp;
   conf["Source"] = Source;
+  conf["Source_T"] = Source_T;        // Source du canal T (Triac), "NotDef" si non utilisée
   conf["RMSextIP"] = RMSextIP;
   conf["RMSextIPauto"] = RMSextIPauto;
   conf["EnphaseUser"] = EnphaseUser;
@@ -457,6 +460,7 @@ String SerializeConfiguration() {
   conf["MQTTPrefixEtat"] = MQTTPrefixEtat;
   conf["MQTTdeviceName"] = MQTTdeviceName;
   conf["TopicP"] = TopicP;
+  conf["TopicP_T"] = TopicP_T;        // Topic MQTT pour la source T (Pmqtt)
   conf["subMQTT"] = subMQTT;
   conf["nomRouteur"] = nomRouteur;
   conf["nomSondeFixe"] = nomSondeFixe;
@@ -566,8 +570,7 @@ void Record_Data(String dateAMJ, String MesSage, int16_t HeureCouranteDeci_) {
     LittleFS.remove("/" + S);  //On retire le fichier du mois le plus vieux
   }
   String AM_file = "/Mois_Wh_" + dateAMJ.substring(0, 6) + ".csv";
-  bool biSonde = false;
-  if (nomSondeFixe != "" && (Source_data == "UxIx2" || ((Source_data == "ShellyEm" || Source_data == "ShellyPro") && EnphaseSerial.toInt() != 3))) biSonde = true;
+  bool biSonde = (nomSondeFixe != "") && biSondeActif();
 
   String New_Record_Conf = "Date";
 

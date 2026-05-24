@@ -54,39 +54,34 @@ void ComputePower() {
     Ief2 += sq(I);
     PWcal += V * I;
   }
-  Uef2 = Uef2 / 100.0;       //square of voltage
-  Tension_M = sqrt(Uef2);    //RMS voltage
-  Ief2 = Ief2 / 100.0;       //square of current
-  Intensite_M = sqrt(Ief2);  // RMS current
+  // Écriture via pointeurs canal : alimente _M ou _T selon Set_Canal_Lecture()
+  Uef2 = Uef2 / 100.0;        //square of voltage
+  *canal->Tension = sqrt(Uef2);     //RMS voltage
+  Ief2 = Ief2 / 100.0;        //square of current
+  *canal->Intensite = sqrt(Ief2);   // RMS current
   PWcal = PfloatMax(PWcal / 100.0);
-  float PVA = PfloatMax(floor(Tension_M * Intensite_M));
+  float PVA = PfloatMax(floor((*canal->Tension) * (*canal->Intensite)));
   float PowerFactor = 0;
   if (PVA > 0) {
     PowerFactor = floor(100.0 * PWcal / PVA) / 100.0;
   }
-  PowerFactor_M = PowerFactor;
+  *canal->PowerFactor = PowerFactor;
   if (PWcal >= 0) {
-    EASfloat += PWcal / 90000.0;         // Watt Hour,Every 40ms. Soutirée
-   
-    // PhDV61
-    Energie_M_Soutiree_double = EASfloat; // compteur float sauvegardé énergie totale soutirée pour reset
-
-    Energie_M_Soutiree = long(EASfloat);  
-    PuissanceS_M_inst = PWcal;
-    PuissanceI_M_inst = 0;
-    PVAS_M_inst = PVA;
-    PVAI_M_inst = 0;
+    *canal->EASfloat += PWcal / 90000.0;         // Watt Hour,Every 40ms. Soutirée
+    *canal->Energie_Soutiree_double = *canal->EASfloat; // PhDV61 : compteur double sauvegardé pour reset
+    *canal->Energie_Soutiree = long(*canal->EASfloat);
+    *canal->PuissanceS_inst = PWcal;
+    *canal->PuissanceI_inst = 0;
+    *canal->PVAS_inst = PVA;
+    *canal->PVAI_inst = 0;
   } else {
-    EAIfloat += -PWcal / 90000.0;
-    Energie_M_Injectee = long(EAIfloat);
-   
-      // PhDV61
-    Energie_M_Injectee_double = EAIfloat; // compteur sauvegardé énergie totale injectée pour reset
-
-    PuissanceS_M_inst = 0;
-    PuissanceI_M_inst = -PWcal;
-    PVAS_M_inst = 0;
-    PVAI_M_inst = PVA;
+    *canal->EAIfloat += -PWcal / 90000.0;
+    *canal->Energie_Injectee = long(*canal->EAIfloat);
+    *canal->Energie_Injectee_double = *canal->EAIfloat; // PhDV61 : compteur double sauvegardé pour reset
+    *canal->PuissanceS_inst = 0;
+    *canal->PuissanceI_inst = -PWcal;
+    *canal->PVAS_inst = 0;
+    *canal->PVAI_inst = PVA;
   }
   Pva_valide = true;
   if (cptLEDyellow > 30) {

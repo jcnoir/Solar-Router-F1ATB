@@ -398,6 +398,27 @@ const char *ParaHtml = R"====(
           <input type="text" id="TopicP" name="TopicP" autocomplete="on">
         </div>
 
+        <div class="ligne">
+          <label for="sources_T">Source Triac</label>
+          <select id="sources_T" onclick="checkDisabled();"
+                  title="Source de mesure de la puissance Triac.">
+            <option value="NotDef" selected>Aucune</option>
+            <option value="UxI">UxI</option>
+            <option value="UxIx2">UxIx2</option>
+            <option value="UxIx3">UxIx3</option>
+            <option value="ShellyEm">Shelly Em</option>
+            <option value="ShellyPro">Shelly Pro Em</option>
+            <option value="Pmqtt">MQTT</option>
+          </select>
+        </div>
+        <div class="ligne" id="ligneTopicP_T" style="display:none;">
+          <label for="TopicP_T">MQTT Topic Puissance Triac :</label>
+          <input type="text" id="TopicP_T" name="TopicP_T" autocomplete="on">
+        </div>
+        <div class="ligne" id="ligneSource_T_Warn" style="display:none;color:#c00;">
+          <span class="fsize10">⚠ La source Triac doit être différente de la source, sauf cas particuliers déjà gérés.</span>
+        </div>
+
         <div><span class="fsize10">Nécessite un Restart de l'ESP32</span></div>
 
       </div>

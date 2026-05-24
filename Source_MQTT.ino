@@ -2,51 +2,77 @@
 // ******************************************************
 // * Informations de puissance reçue via un Broker MQTT *
 // ******************************************************
+// Pmqtt peut être utilisée comme Source_M (topic = TopicP) ou Source_T (topic = TopicP_T).
+// Les valeurs reçues sont mises en cache dans deux jeux distincts (PwMQTT/PwMQTT_T, etc.)
+// par le callback MQTT (voir EnvoiMQTT.ino). UpdatePmqtt() choisit le bon jeu selon
+// le canal de lecture courant et écrit le résultat via les pointeurs canal.
 void UpdatePmqtt() {
-  float Pw = PfloatMax(PwMQTT);
-  float Pf = 1;
-  if (P_MQTT_Brute.indexOf("Pf") > 0) {
-    Pf = abs(PfMQTT);
+  // Sélectionne le cache (M ou T) selon le canal courant
+  float Pw_raw, Pva_raw, Pf_raw;
+  String Brute;
+  unsigned long lastReceived;
+  if (canal_lecture_courant == 'T') {
+    Pw_raw  = PwMQTT_T;
+    Pva_raw = PvaMQTT_T;
+    Pf_raw  = PfMQTT_T;
+    Brute   = P_MQTT_Brute_T;
+    lastReceived = LastPwMQTTMillis_T;
+  } else {
+    Pw_raw  = PwMQTT;
+    Pva_raw = PvaMQTT;
+    Pf_raw  = PfMQTT;
+    Brute   = P_MQTT_Brute;
+    lastReceived = LastPwMQTTMillis;
   }
-  if (P_MQTT_Brute.indexOf("Pva") > 0) {
-    if (PvaMQTT != 0) {
-      Pf = abs(Pw / PfloatMax(PvaMQTT));
+  // Note : PuissanceRecue / EnergieActiveValide sont sauvegardés et restaurés
+  // par l'appelant pour le canal T (cf. Task_LectureRMS), aucun garde-fou local nécessaire.
+
+  float Pw = PfloatMax(Pw_raw);
+  float Pf = 1;
+  if (Brute.indexOf("Pf") > 0) {
+    Pf = abs(Pf_raw);
+  }
+  if (Brute.indexOf("Pva") > 0) {
+    if (Pva_raw != 0) {
+      Pf = abs(Pw / PfloatMax(Pva_raw));
     }
   }
-  if (P_MQTT_Brute.indexOf("Pva") > 0 || P_MQTT_Brute.indexOf("Pf") > 0) {
+  if (Brute.indexOf("Pva") > 0 || Brute.indexOf("Pf") > 0) {
     Pva_valide = true;
   } else {
     Pva_valide = false;
   }
   if (Pf > 1) Pf = 1;
+
+  // Écriture via les pointeurs canal (M ou T)
   if (Pw >= 0) {
-    PuissanceS_M_inst = Pw;
-    PuissanceI_M_inst = 0;
+    *canal->PuissanceS_inst = Pw;
+    *canal->PuissanceI_inst = 0;
     if (Pf > 0.01) {
-      PVAS_M_inst = PfloatMax(Pw / Pf);
+      *canal->PVAS_inst = PfloatMax(Pw / Pf);
     } else {
-      PVAS_M_inst = 0;
+      *canal->PVAS_inst = 0;
     }
-    PVAI_M_inst = 0;
-    EASfloat += Pw / 6000.0;               // Watt Hour,Every 600ms. Soutirée
-    Energie_M_Soutiree = int(EASfloat);  // Watt Hour,Every 40ms. Soutirée
+    *canal->PVAI_inst = 0;
+    *canal->EASfloat += Pw / 6000.0;               // Watt Hour, every 600ms. Soutirée
+    *canal->Energie_Soutiree = long(*canal->EASfloat);
   } else {
-    PuissanceS_M_inst = 0;
-    PuissanceI_M_inst = -Pw;
+    *canal->PuissanceS_inst = 0;
+    *canal->PuissanceI_inst = -Pw;
     if (Pf > 0.01) {
-      PVAI_M_inst = PfloatMax(-Pw / Pf);
+      *canal->PVAI_inst = PfloatMax(-Pw / Pf);
     } else {
-      PVAI_M_inst = 0;
+      *canal->PVAI_inst = 0;
     }
-    PVAS_M_inst = 0;
-    EAIfloat += -Pw / 6000.0;
-    Energie_M_Injectee = long(EAIfloat);
+    *canal->PVAS_inst = 0;
+    *canal->EAIfloat += -Pw / 6000.0;
+    *canal->Energie_Injectee = long(*canal->EAIfloat);
   }
 
   filtre_puissance();
 
-  if (P_MQTT_Brute.indexOf("Pw") > 0) EnergieActiveValide = true;
-  if (millis() - LastPwMQTTMillis < 30000) PuissanceRecue = true;  //Reset du Watchdog si trame  MQTT reçue avec au minimum Pw récente
+  if (Brute.indexOf("Pw") > 0) EnergieActiveValide = true;
+  if (millis() - lastReceived < 30000) PuissanceRecue = true;  //Reset du Watchdog si trame MQTT récente
 
   if (cptLEDyellow > 30) {
     cptLEDyellow = 4;
